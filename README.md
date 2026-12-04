@@ -4,6 +4,8 @@ A small neural network that listens through the iPhone microphone and names what
 
 <img src="results/app_screenshot.png" width="260" alt="SoundApp running on an iPhone 17 Pro">
 
+**Try it in your browser:** https://jarvas01.github.io/edge-sound-classifier/
+
 
 ## Results
 
@@ -43,6 +45,8 @@ microphone -> 16 kHz mono -> 1 s window -> log-mel spectrogram (40 x 98) -> CNN 
 | `train.py` | Defines and trains the CNN, saves the best checkpoint |
 | `convert.py` | Exports the frontend and the float32, float16 and int8 Core ML models |
 | `benchmark.py` | Size and test accuracy per variant, confusion matrix |
+| `export_onnx.py` | Exports the model to ONNX for the web demo |
+| `docs/` | Web demo served by GitHub Pages: page, ONNX model, runtime |
 | `models/` | The four exported `.mlpackage` models |
 | `results/` | Checkpoint, results table, confusion matrix, screenshot |
 | `SoundApp/` | Xcode project for the iPhone app |
