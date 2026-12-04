@@ -71,8 +71,6 @@ python convert.py        # macOS only
 python benchmark.py      # macOS only
 ```
 
-My own recordings are not in the repository, so a retrained model will score slightly differently.
-
 ## Limitations
 
 - Five classes only; anything else is forced into one of them.
