@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge Sound Classifier</title>
+<style>
+  :root { color-scheme: light dark; --accent: #2e5bff; --track: #8884; --muted: #888; }
+  body { font-family: -apple-system, system-ui, "Segoe UI", sans-serif; margin: 0;
+         display: flex; justify-content: center; }
+  main { width: 100%; max-width: 420px; padding: 32px 20px; text-align: center; }
+  h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: .9rem; margin: 0 0 28px; }
+  #label { font-size: 3rem; font-weight: 700; margin: 0; min-height: 1.2em; }
+  #confidence { color: var(--muted); font-size: 1.1rem; margin: 4px 0 24px; min-height: 1.3em; }
+  .row { display: grid; grid-template-columns: 84px 1fr 48px; align-items: center;
+         gap: 10px; margin: 10px 0; text-align: left; }
+  .bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+  .pct { text-align: right; font-variant-numeric: tabular-nums; }
+  button { margin-top: 28px; padding: 12px 28px; font-size: 1rem; font-weight: 600;
+           color: #fff; background: var(--accent); border: 0; border-radius: 10px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #latency { font-family: ui-monospace, Menlo, monospace; font-size: .9rem; margin-top: 20px; min-height: 1.3em; }
+  #status, .note { color: var(--muted); font-size: .8rem; margin-top: 10px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Edge Sound Classifier</h1>
+  <p class="sub">Runs in your browser. Audio never leaves this device.</p>
+
+  <p id="label">…</p>
+  <p id="confidence"></p>
+  <div id="bars"></div>
+
+  <button id="start">Start listening</button>
+  <p id="latency"></p>
+  <p id="status">Press start and allow the microphone.</p>
+  <p class="note">Classes: speech, clapping, keyboard typing, background noise, silence.<br>
+     <a href="https://github.com/YOUR_USERNAME/edge-sound-classifier">Code and results on GitHub</a></p>
+</main>
+
+<!-- ONNX Runtime Web: runs the model in WebAssembly. Served from this folder. -->
+<script src="ort.wasm.min.js"></script>
+<script>
+// These numbers must match prepare_data.py.
+const CLASSES = ["speech", "clapping", "keyboard", "noise", "silence"];
+const SAMPLE_RATE = 16000;   // the model expects 16 kHz mono
+const WINDOW = 16000;        // 1 second
+const HOP = 8000;            // classify again every 0.5 s
+
+const $ = id => document.getElementById(id);
+
+// Build one bar per class.
+CLASSES.forEach((name, i) => {
+  $("bars").insertAdjacentHTML("beforeend",
+    `<div class="row"><span>${name}</span>
+       <div class="bar"><div class="fill" id="fill${i}"></div></div>
+       <span class="pct" id="pct${i}">0%</span></div>`);
+});
+
+let session = null;                  // the loaded ONNX model
+let samples = new Float32Array(0);   // the most recent 1 s of 16 kHz audio
+let newSamples = 0;                  // samples received since the last inference
+let busy = false;                    // true while the model is running
+let recentMs = [];                   // last 20 latencies
+
+/** Convert a chunk from the mic's sample rate to 16 kHz.
+ *  Each output sample is the average of the input samples it covers,
+ *  which also smooths away frequencies 16 kHz cannot represent. */
+function resample(input, fromRate) {
+  if (fromRate === SAMPLE_RATE) return input;
+  const ratio = fromRate / SAMPLE_RATE;
+  const out = new Float32Array(Math.floor(input.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const a = Math.floor(i * ratio), b = Math.floor((i + 1) * ratio);
+    let sum = 0;
+    for (let j = a; j < b; j++) sum += input[j];
+    out[i] = sum / (b - a);
+  }
+  return out;
+}
+
+/** Keep the latest 1 s of audio; run the model every 0.5 s of new audio. */
+function addAudio(chunk) {
+  const joined = new Float32Array(samples.length + chunk.length);
+  joined.set(samples);
+  joined.set(chunk, samples.length);
+  samples = joined.length > WINDOW ? joined.slice(joined.length - WINDOW) : joined;
+  newSamples += chunk.length;
+  if (samples.length === WINDOW && newSamples >= HOP && !busy) {
+    newSamples = 0;
+    classify(samples.slice());
+  }
+}
+
+/** audio (1, 16000) -> probs (1, 5). The log-mel step is inside the model. */
+async function classify(audio) {
+  busy = true;
+  try {
+    const t0 = performance.now();
+    const output = await session.run({ audio: new ort.Tensor("float32", audio, [1, WINDOW]) });
+    const ms = performance.now() - t0;
+    const probs = Array.from(output.probs.data);
+
+    const best = probs.indexOf(Math.max(...probs));
+    $("label").textContent = CLASSES[best];
+    $("confidence").textContent = Math.round(probs[best] * 100) + "% confidence";
+    probs.forEach((p, i) => {
+      $("fill" + i).style.width = (p * 100) + "%";
+      $("pct" + i).textContent = Math.round(p * 100) + "%";
+    });
+
+    recentMs.push(ms);
+    if (recentMs.length > 20) recentMs.shift();
+    const mean = recentMs.reduce((a, b) => a + b, 0) / recentMs.length;
+    $("latency").textContent = "frontend + classifier  " + mean.toFixed(2) + " ms";
+  } catch (err) {
+    $("status").textContent = "Inference failed: " + err.message;
+  }
+  busy = false;
+}
+
+async function start() {
+  $("start").disabled = true;
+  try {
+    $("status").textContent = "Loading model…";
+    ort.env.wasm.wasmPaths = "./";   // load the .wasm file from this folder
+    ort.env.wasm.numThreads = 1;
+    session = await ort.InferenceSession.create("model.onnx", { executionProviders: ["wasm"] });
+
+    // Ask for the raw microphone. The browser's noise suppression would
+    // erase exactly the sounds we want to hear (typing, fans, rain).
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+
+    // Ask the browser for 16 kHz audio; if it refuses, resample ourselves.
+    let ctx;
+    try { ctx = new AudioContext({ sampleRate: SAMPLE_RATE }); }
+    catch { ctx = new AudioContext(); }
+    await ctx.resume();
+
+    const source = ctx.createMediaStreamSource(stream);
+    const tap = ctx.createScriptProcessor(4096, 1, 1);   // hands us mic chunks
+    const silent = ctx.createGain();
+    silent.gain.value = 0;                               // do not play the mic back
+    tap.onaudioprocess = e =>
+      addAudio(resample(e.inputBuffer.getChannelData(0).slice(), ctx.sampleRate));
+    source.connect(tap);
+    tap.connect(silent);
+    silent.connect(ctx.destination);
+
+    $("start").textContent = "Listening";
+    $("status").textContent = "Microphone at " + ctx.sampleRate + " Hz, model running locally.";
+  } catch (err) {
+    $("status").textContent = "Could not start: " + err.message;
+    $("start").disabled = false;
+  }
+}
+
+$("start").addEventListener("click", start);
+</script>
+</body>
+</html>
