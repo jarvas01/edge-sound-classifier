@@ -4,7 +4,6 @@ A small neural network that listens through the iPhone microphone and names what
 
 <img src="results/app_screenshot.png" width="260" alt="SoundApp running on an iPhone 17 Pro">
 
-Demo video: _add link_
 
 ## Results
 
